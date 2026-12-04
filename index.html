@@ -2851,12 +2851,23 @@
     .badge-rng { color: var(--ink-3, var(--ink-2)); }
     .badge-dot { width: 8px; height: 8px; display: inline-block; flex-shrink: 0; }
 
-    /* Keep the age/gender badges on a single line, shrinking as needed. */
+    /* Keep compact badge groups on one line, scrolling on narrow screens. */
     #ageBadges {
       flex-wrap: nowrap;
       overflow-x: auto;
     }
     #ageBadges .badge {
+      flex: 0 0 auto;
+      height: 28px;
+      padding: 0 10px;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    #pillsExp {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+    }
+    #pillsExp .badge {
       flex: 0 0 auto;
       height: 28px;
       padding: 0 10px;
@@ -3188,6 +3199,7 @@
     }
     .q-lead-cap { font-size: var(--t-label); line-height: 1.4; color: var(--ink-2); max-width: 40ch; text-wrap: pretty; }
     .q-lead-cap:empty { display: none; }
+    .q-benchmark { font-size: var(--t-label); color: var(--ink-2); white-space: nowrap; }
 
     /* Barras horizontales: etiqueta y cifra arriba, barra debajo. */
     .hbars { display: flex; flex-direction: column; gap: 14px; }
@@ -3522,8 +3534,8 @@
         <div class="spread-grid">
           <div class="page-left">
             <h3 class="h3-sub q-title" id="qExp"></h3>
-            <div class="q-lead"><span class="q-lead-num num" id="leadExp">—</span><span class="q-lead-cap" id="leadExpCap"></span></div>
-            <div class="badge-row" id="pillsExp" aria-label="Puntuación media y reparto por grupos de valoración"></div>
+            <div class="q-lead"><span class="q-lead-num num" id="leadExp">—</span><span class="q-lead-cap" id="leadExpCap"></span><span class="q-benchmark" id="benchmarkExp" hidden></span></div>
+            <div class="badge-row" id="pillsExp" aria-label="Distribución de satisfacción"></div>
             <div id="chartExp"></div>
             <div id="capExp"></div>
           </div>
@@ -3578,7 +3590,7 @@
         <div class="spread-grid">
           <div class="page-left">
             <h3 class="h3-sub q-title" id="qBuy"></h3>
-            <div class="q-lead"><span class="q-lead-num num" id="leadBuy">—</span><span class="q-lead-cap" id="leadBuyCap"></span></div>
+            <div class="q-lead"><span class="q-lead-num num" id="leadBuy">—</span><span class="q-lead-cap" id="leadBuyCap"></span><span class="q-benchmark" id="benchmarkBuy" hidden></span></div>
             <div id="chartBuy"></div>
             <div id="capBuy"></div>
           </div>
@@ -3606,6 +3618,7 @@
         <div class="spread-grid">
           <div class="page-left">
             <h3 class="h3-sub q-title" id="qRec"></h3>
+            <div class="q-lead"><span class="q-lead-num num" id="leadRec">—</span><span class="q-lead-cap" id="leadRecCap"></span><span class="q-benchmark" id="benchmarkRec" hidden></span></div>
             <div class="controls-row">
               <div class="seg-group" id="npsSegFilters" role="group" aria-label="Filtrar por segmento"></div>
             </div>
@@ -4457,7 +4470,7 @@
 
           rowGroups.forEach((grp, colPos) => {
             const gIdx = rowIdx + colPos;
-            const color = (mode === 'role' && /^indecis[oa]s?\b/i.test(grp.name)) ? 'var(--neutral-data)' : DATA.palette[gIdx % DATA.palette.length];
+            const color = mode === 'role' ? buyGroupColor(grp.name) : DATA.palette[gIdx % DATA.palette.length];
             const baseX = twoCol ? colPos * (blockW + colGap) : 0;
             const share = fmt((grp.count / Math.max(1, total)) * 100, 1);
             const approxCount = Math.round(grp.count * unitWeight);
@@ -7439,6 +7452,18 @@
           : rank === 2 ? 'No compradores'
             : label;
     }
+    function buyGroupRank(label) {
+      const answer = fold(label);
+      return answer === 'compradores potenciales' ? 0
+        : answer === 'indecisos' ? 1
+          : answer === 'no compradores' ? 2 : 3;
+    }
+    function buyGroupColor(label) {
+      const rank = buyGroupRank(label);
+      return rank === 0 ? 'var(--vermilion)'
+        : rank === 1 ? 'var(--neutral-data)'
+          : rank === 2 ? 'var(--violet)' : 'var(--neutral-data)';
+    }
     function buyChoiceColor(label) {
       const rank = buyChoiceRank(label);
       return rank === 0 ? 'var(--vermilion)' : rank === 1 ? 'var(--neutral-data)' : rank === 2 ? 'var(--violet)' : null;
@@ -7614,7 +7639,15 @@
       if (!n) { ds.empty = true; return ds; }
       const ageGroups = BANDS.map(t => ({ name: t, count: rows.filter(r => bandOfAge(r.age) === t).length })).filter(g => g.count);
       const genGroups = [0, 1, 2].map(g => ({ name: GEN_LABEL[g], count: rows.filter(r => r.g === g).length })).filter(g => g.count);
-      const buyGroups = catStats(rows, Q.buy.col).all.map(x => ({ name: buyChoiceLabel(x.label), count: x.value }));
+      const buyGroupCounts = new Map();
+      catStats(rows, Q.buy.col).all.forEach(({ label, value }) => {
+        const name = buyChoiceLabel(label);
+        buyGroupCounts.set(name, (buyGroupCounts.get(name) || 0) + value);
+      });
+      const classifiedBuyCount = Array.from(buyGroupCounts.values()).reduce((sum, count) => sum + count, 0);
+      if (classifiedBuyCount < n) buyGroupCounts.set('Sin respuesta', n - classifiedBuyCount);
+      const buyGroups = Array.from(buyGroupCounts, ([name, count]) => ({ name, count }))
+        .sort((a, b) => buyGroupRank(a.name) - buyGroupRank(b.name) || a.name.localeCompare(b.name, 'es'));
       ds.heroMatrix = { total: n, region: ageGroups, assetSize: genGroups, role: buyGroups };
       Object.assign(C, {
         matrixRegion: 'Edad', matrixRole: 'Intención de compra',
@@ -7708,6 +7741,12 @@
       const tone = Math.abs(difference) < threshold ? '' : difference > 0 ? ' bm-pos' : ' bm-neg';
       return `Benchmark: ${isPercent ? fmt(reference, 0) + NB + '%' : fmt(reference, 1)} · <b class="bm-var${tone}">${delta}</b>`;
     }
+    function setQuestionBenchmark(id, current, reference, isPercent = false) {
+      const note = document.getElementById(id);
+      if (!note) return;
+      note.hidden = !Number.isFinite(current);
+      note.innerHTML = Number.isFinite(current) ? benchmarkText(current, reference, isPercent) : '';
+    }
 
     function updateHeroAndChrome() {
       const rows = viewRows(), n = rows.length;
@@ -7765,7 +7804,7 @@
       const bits = filterBits();
       let status = '';
       if (STORE.state === 'loading') status = 'Cargando las respuestas de la fuente de datos…';
-      else if (STORE.state === 'error') status = 'No se ha podido leer la hoja publicada.';
+      else if (STORE.state === 'error') status = 'No se ha podido leer la fuente de datos.';
       else status = bits.length ? 'Filtro activo · ' + bits.join(' · ') + ` · ${fmt(n)} de ${fmt(STORE.rows.length)} encuestados` : `${fmt(STORE.rows.length)} respuestas cargadas · sin filtros`;
       setText('filterStatus', status);
       setText('fStatus', status);
@@ -8279,18 +8318,18 @@
     /* ── Estados sin datos (cargando, hoja caída, vista vacía) ─────── */
     const CHART_HOSTS = ['chart01', 'chartAge', 'chart02b', 'chartAfinidad', 'chartKnow', 'chartBought', 'chartWhich', 'chartAtrae', 'chartExp', 'chartPerc', 'chartBuy', 'chart08a'];
     const CAP_HOSTS = ['cap01', 'capAge', 'cap02b', 'capAfinidad', 'capKnow', 'capBought', 'capWhich', 'capAtrae', 'capExp', 'capPerc', 'capBuy', 'cap08a'];
-    const LEADS = ['leadAfinidad', 'leadKnow', 'leadBought', 'leadWhich', 'leadExp', 'leadPerc', 'leadBuy'];
+    const LEADS = ['leadAfinidad', 'leadKnow', 'leadBought', 'leadWhich', 'leadExp', 'leadPerc', 'leadBuy', 'leadRec'];
     function showState(msg) {
       CHART_HOSTS.forEach(id => setHTML(id, noteHTML(msg)));
       CAP_HOSTS.forEach(id => setHTML(id, ''));
       ['ageBadges', 'recStrip', 'npsSegFilters'].forEach(id => setHTML(id, ''));
-      ['p02a', 'p02b', 'p03a', 'p03b', 'p04a', 'p04b', 'p05a', 'p05b', 'p06a', 'p06b', 'p07a', 'p07b', 'p08a'].forEach(id => setHTML(id, ''));
+      ['p02a', 'p02b', 'p03a', 'p03b', 'p04a', 'p04b', 'p05a', 'p05b', 'p06a', 'p06b', 'p07a', 'p07b', 'p08a', 'p08b'].forEach(id => setHTML(id, ''));
       LEADS.forEach(id => setLead(id, '—', ''));
       setHTML('reads', `<article class="read-card is-warn"><span class="micro-upper">Sin datos</span><h3 class="h3-sub">${esc(msg)}</h3></article>`);
     }
     function stateMessage() {
-      if (STORE.state === 'loading') return 'Cargando las respuestas de la hoja publicada…';
-      if (STORE.state === 'error') return 'No se ha podido leer la hoja publicada. Abre el informe desde un servidor (http://), no como archivo local, y comprueba que la hoja sigue publicada.';
+      if (STORE.state === 'loading') return 'Cargando las respuestas de la fuente de datos…';
+      if (STORE.state === 'error') return 'No se ha podido leer la fuente de datos. Abre el informe desde un servidor (http://), no como archivo local, y comprueba que la fuente de datos sigue accesible.';
       if (DATA.empty) return 'Ningún encuestado cumple los filtros activos. Quita algún filtro desde el panel Filtros.';
       return '';
     }
@@ -8336,35 +8375,59 @@
         setHTML('p05a', emptyNote('exp')); setHTML('p05b', '');
       }
 
+      const perception = analyze('perc', rows);
+      if (perception.base) {
+        if (perception.type === 'ord') {
+          const unchanged = perception.list.filter(r => r.s === 0).reduce((sum, r) => sum + r.value, 0);
+          setHTML('p06a', `${pf(perception.topPct)} percibe que la activación mejora la marca (${fmt(perception.top)} de ${fmt(perception.base)} respuestas).`);
+          setHTML('p06b', `${pf(pct(unchanged, perception.base))} mantiene su percepción y ${pf(pct(perception.low, perception.base))} la valora peor.`);
+        } else if (perception.type === 'num') {
+          setHTML('p06a', `La percepción obtiene una media de ${df(perception.mean, 1)} sobre ${perception.sc.hi} (${fmt(perception.base)} respuestas).`);
+          setHTML('p06b', `${pf(perception.topPct)} dio una nota en el tramo favorable ${rng(perception.gr.top)}.`);
+        } else {
+          setHTML('p06a', `La respuesta más frecuente sobre la percepción de marca es ${Q_(perception.list[0].label)} (${pf(pct(perception.list[0].value, perception.base))}; base ${fmt(perception.base)}).`);
+          setHTML('p06b', 'La gráfica muestra la distribución completa de las respuestas sobre la activación.');
+        }
+      } else {
+        setHTML('p06a', emptyNote('perc')); setHTML('p06b', '');
+      }
+
       const purchase = analyze('buy', rows), positivePurchase = cpStats(rows);
       const purchaseYes = yesBuyStats(rows);
       const purchaseNo = purchase.list.filter(x => /^no\b/i.test(norm(x.label))).reduce((sum, x) => sum + x.value, 0);
       const purchaseMaybe = Math.max(0, purchase.base - purchaseNo - (purchaseYes ? purchaseYes.n : positivePurchase ? positivePurchase.top : 0));
-      setHTML('p06a', purchaseYes
+      setHTML('p07a', purchaseYes
         ? `${Q_(purchaseYes.label)} respondió ${pf(purchaseYes.pct)} (${fmt(purchaseYes.n)} de ${fmt(purchaseYes.base)} respuestas).`
         : positivePurchase
           ? `${pf(positivePurchase.topPct)} se sitúa en el tramo favorable de intención de compra (${fmt(positivePurchase.top)} de ${fmt(positivePurchase.base)} respuestas).`
           : purchase.base ? `La respuesta más frecuente es ${Q_(purchase.list[0].label)} (${pf(pct(purchase.list[0].value, purchase.base))}; base ${fmt(purchase.base)}).` : emptyNote('buy'));
-      setHTML('p06b', purchaseYes
+      setHTML('p07b', purchaseYes
         ? `${pf(pct(purchaseMaybe, purchase.base))} aún no lo tiene claro y ${pf(pct(purchaseNo, purchase.base))} respondió que no compraría.`
         : purchase.base ? 'La gráfica muestra todas las respuestas a la pregunta de compra.' : '');
 
       const recommendation = analyze('rec', rows);
       if (recommendation.base) {
-        setHTML('p07a', recommendation.type === 'num'
-          ? `La recomendación obtiene una media de ${df(recommendation.mean, 1)} sobre ${recommendation.sc.hi} (${fmt(recommendation.base)} respuestas).`
-          : `La respuesta más frecuente es ${Q_(recommendation.list[0].label)} (${pf(pct(recommendation.list[0].value, recommendation.base))}; base ${fmt(recommendation.base)}).`);
-        setHTML('p07b', recommendation.type === 'num'
-          ? `${pf(recommendation.topPct)} dio una nota alta (${rng(recommendation.gr.top)}).`
-          : '');
+        if (recommendation.type === 'num') {
+          const difference = recommendation.mean - KPI_BENCHMARKS.recommendation;
+          const comparison = Math.abs(difference) < .05 ? 'en línea con el' : difference > 0 ? 'por encima del' : 'por debajo del';
+          setHTML('p08a', `La recomendación alcanza una media de ${df(recommendation.mean, 1)} sobre ${recommendation.sc.hi}, ${comparison} benchmark de ${df(KPI_BENCHMARKS.recommendation, 1)} (${fmt(recommendation.base)} respuestas).`);
+          const net = npsStats(rows);
+          if (net) {
+            const isNps = net.sc.hi === 10;
+            const balance = net.nps > 0 ? 'El balance es favorable' : net.nps < 0 ? 'Hay más valoraciones bajas que altas' : 'El balance entre extremos está equilibrado';
+            setHTML('p08b', `${balance}: ${pf(net.proP)} ${isNps ? 'promotores' : 'notas altas'} y ${pf(net.detP)} ${isNps ? 'detractores' : 'notas bajas'}; ${isNps ? 'NPS' : 'índice neto'} ${sgn(net.nps) || '0'}.`);
+          } else {
+            setHTML('p08b', `${pf(recommendation.topPct)} dio una nota alta (${rng(recommendation.gr.top)}).`);
+          }
+        } else if (recommendation.type === 'ord') {
+          setHTML('p08a', `${pf(recommendation.topPct)} recomendaría el producto a un amigo o familiar (${fmt(recommendation.top)} de ${fmt(recommendation.base)} respuestas).`);
+          setHTML('p08b', `${pf(pct(recommendation.low, recommendation.base))} no lo recomendaría.`);
+        } else {
+          setHTML('p08a', `La respuesta más frecuente sobre recomendación es ${Q_(recommendation.list[0].label)} (${pf(pct(recommendation.list[0].value, recommendation.base))}; base ${fmt(recommendation.base)}).`);
+          setHTML('p08b', 'La gráfica muestra la distribución completa de las respuestas.');
+        }
       } else {
-        setHTML('p07a', emptyNote('rec')); setHTML('p07b', '');
-      }
-      const npsSegment = DATA.npsSeg && DATA.npsSeg.regions.Total;
-      if (recommendation.base && recommendation.type === 'num' && npsSegment) {
-        const scoreName = DATA.npsSeg.isNps ? 'NPS' : 'índice neto';
-        setHTML('p07a', `La recomendación obtiene un ${scoreName} de ${sgn(npsSegment.pro - npsSegment.det) || '0'} (${fmt(recommendation.base)} respuestas).`);
-        setHTML('p07b', `De cada 100 personas, ${npsSegment.pro} son ${DATA.npsSeg.labels.pro.toLowerCase()}, ${npsSegment.pas} ${DATA.npsSeg.labels.pas.toLowerCase()} y ${npsSegment.det} ${DATA.npsSeg.labels.det.toLowerCase()}.`);
+        setHTML('p08a', emptyNote('rec')); setHTML('p08b', '');
       }
     }
 
@@ -8375,7 +8438,12 @@
       updateHeroAndChrome();
 
       const msg = stateMessage();
-      if (msg) { showState(msg); activeRevealCallbacks = {}; return; }
+      if (msg) {
+        showState(msg);
+        ['benchmarkExp', 'benchmarkBuy', 'benchmarkRec'].forEach(id => setQuestionBenchmark(id, NaN, 0));
+        activeRevealCallbacks = {};
+        return;
+      }
 
       const rows = viewRows();
       setLead('leadAfinidad', ...leadOf(analyze('afinidad', rows)));
@@ -8384,7 +8452,9 @@
       setLead('leadWhich', ...leadOf(analyze('which', rows)));
       setLead('leadPerc', ...leadOf(analyze('perc', rows), 'mejora su percepción de la marca'));
       setLead('leadExp', ...leadOf(analyze('exp', rows)));
+      setLead('leadRec', ...leadOf(analyze('rec', rows)));
       const purchase = analyze('buy', rows), purchaseYes = yesBuyStats(rows), purchaseStats = cpStats(rows);
+      const experienceStats = analyze('exp', rows), recommendationStats = analyze('rec', rows);
       if (purchaseYes) setLead('leadBuy', pf(purchaseYes.pct), 'Compradores Potenciales');
       else if (purchaseStats) setLead('leadBuy', pf(purchaseStats.topPct), 'tiene intención alta de compra');
       else setLead('leadBuy', ...leadOf(purchase));
@@ -8413,10 +8483,9 @@
         const group = (label, count, range, color) =>
           `<span class="badge"><span class="badge-dot" style="background:${color}"></span>${label} <span class="badge-rng">(${range})</span> <b>${pf(pct(count, rating.base))}</b></span>`;
         setHTML('pillsExp', [
-          `<span class="badge">Puntuación media <b>${df(rating.mean, 2)} / ${rating.sc.hi}</b></span>`,
-          group('Muy satisfechos', rating.top, rng(rating.gr.top), 'var(--vermilion)'),
+          group('No satisfechos', rating.low, rng(rating.gr.low), 'var(--neutral-data)'),
           group('Satisfechos', rating.mid, rng(rating.gr.mid), 'var(--vermilion-tint)'),
-          group('No satisfechos', rating.low, rng(rating.gr.low), 'var(--neutral-data)')
+          group('Muy satisfechos', rating.top, rng(rating.gr.top), 'var(--vermilion)')
         ].join(''));
         return null;
       }, 'pillsExp');
@@ -8430,6 +8499,9 @@
         return renderQuestion('rec', 'chart08a', 'cap08a', 'FIG. 08');
       }, 'chart08a');
       guard('textos', writeCampaignNarrative);
+      setQuestionBenchmark('benchmarkExp', experienceStats.type === 'num' ? experienceStats.mean : NaN, KPI_BENCHMARKS.experience);
+      setQuestionBenchmark('benchmarkBuy', purchaseYes ? purchaseYes.pct : purchaseStats ? purchaseStats.topPct : NaN, KPI_BENCHMARKS.buyYes, true);
+      setQuestionBenchmark('benchmarkRec', recommendationStats.type === 'num' ? recommendationStats.mean : NaN, KPI_BENCHMARKS.recommendation);
 
       currentOnRegScroll = null;
       const all = (...apis) => () => apis.forEach(a => a && a.reveal && a.reveal());
